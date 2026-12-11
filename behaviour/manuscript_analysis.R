@@ -1,8 +1,10 @@
 # Analyses computed in the manuscript
 
-knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, cache = TRUE)
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, cache = FALSE)
 options(tinytex.clean = FALSE)
 d <- readRDS("wash.rds")
+minor_i <- which(!is.na(d$age_filled) & d$age_filled < 18); n_minor <- length(minor_i); n_minor_k <- sum(d$in_kap[minor_i])
+if (n_minor) d <- d[-minor_i, ]
 d$dw <- trimws(as.character(d$DwellingID))
 k <- d[d$in_kap, ]
 b <- k[!is.na(k$mask_observed) & !is.na(k$p_mask_yes), ]
@@ -13,6 +15,7 @@ sl <- levels(d$Site)
 
 suppressMessages(library(openxlsx))
 od <- read.xlsx("covid_odb_frozen_2026-09-04.xlsx", 1, startRow = 4)
+if (n_minor) od <- od[-which(!is.na(od$Repeat.Instrument) & od$Repeat.Instrument == "Individual Survey")[minor_i], ]
 n_records <- nrow(d)
 ind_o  <- !is.na(od$Repeat.Instrument) & od$Repeat.Instrument == "Individual Survey"
 cons_a <- trimws(as.character(od[["1..Consent.obtained.from.Adult?"]]))
@@ -60,8 +63,8 @@ inst <- local({
        obs_on_long = mean(!is.na(mask_o[batt]) & mask_o[batt] != ""),
        obs_on_short = mean(!is.na(mask_o[ind_o & !batt]) & mask_o[ind_o & !batt] != "")) })
 stopifnot(inst$n_long == n_kap, inst$n_mh == n_kap,
-          inst$by_site[["Melusi"]] == 303L, inst$by_site[["Atteridgeville"]] == 628L,
-          inst$by_site[["Hillbrow"]] == 414L,
+          inst$by_site[["Melusi"]] == 302L, inst$by_site[["Atteridgeville"]] == 628L,
+          inst$by_site[["Hillbrow"]] == 412L,
           identical(as.vector(inst$by_site), as.vector(inst$mh_by_site)),
           inst$n_disagree == 2L,
           inst$n_short == n_records - n_kap,
@@ -223,10 +226,10 @@ age_fit <- local({
        n_minor_b = sum(b$age_filled < 18, na.rm = TRUE), n_minor_o = sum(d$age_filled < 18 & !is.na(d$mask_observed), na.rm = TRUE))
 })
 age_others <- sprintf("%.0f", sort(age_fit$mean[c("Melusi", "Hillbrow")]))
-stopifnot(identical(as.integer(age_fit$by_set_b), c(298L, 617L, 413L)), age_fit$n_age_k == 1330,
-          age_fit$n == 1030, sprintf("%.1f", age_fit$band$est) == "18.6",
-          sprintf("%.1f", age_fit$band$lo) == "2.7", sprintf("%.1f", age_fit$band$hi) == "34.4",
-          sprintf("%.1f", age_fit$un$est) == "20.8", sprintf("%.1f", age_fit$un$lo) == "4.6")
+stopifnot(identical(as.integer(age_fit$by_set_b), c(297L, 617L, 411L)), age_fit$n_age_k == 1327,
+          age_fit$n == 1028, sprintf("%.1f", age_fit$band$est) == "18.7",
+          sprintf("%.1f", age_fit$band$lo) == "2.9", sprintf("%.1f", age_fit$band$hi) == "34.5",
+          sprintf("%.1f", age_fit$un$est) == "20.9", sprintf("%.1f", age_fit$un$lo) == "4.8")
 rep_deff <- sapply(sl, function(s) { ss <- b[b$Site == s, ]; y <- as.numeric(ss$p_mask_yes)
   m <- mean(y); cm <- tapply(y - m, ss$clus, sum); K <- length(cm)
   max(1, (sqrt(sum(cm^2)) / nrow(ss) * sqrt(K / (K - 1)) / sqrt(m * (1 - m) / nrow(ss)))^2) })
@@ -361,6 +364,24 @@ flow <- local({
        jun_hh = length(unique(jun$dw)), jun_q = length(unique(jun$dw[jun$in_kap])),
        fw_min = min(sh[keep]), fw_max = max(sh[keep]))
 })
+qmon <- local({
+  dd <- d[!is.na(d$VisitDate) & d$Site %in% sl & !is.na(d$dw), ]
+  dd$mon <- format(dd$VisitDate, "%m")
+  cm <- do.call(rbind, lapply(sl, function(s) { z <- dd[dd$Site == s, ]
+    do.call(rbind, lapply(sort(unique(z$mon)), function(m) { w <- z[z$mon == m, ]
+      data.frame(s = s, m = m, hh = length(unique(w$dw)), q = length(unique(w$dw[w$in_kap])),
+                 stringsAsFactors = FALSE) })) }))
+  cm$cov <- 100 * cm$q / cm$hh
+  min_hh <- 50L; big <- cm[cm$hh >= min_hh, ]
+  pre <- function(z) { a <- tapply(z$VisitDate, z$dw, min); 100 * mean(a < as.Date("2021-07-01")) }
+  list(min_hh = min_hh, lo = big[which.min(big$cov), ], hi = big[which.max(big$cov), ],
+       oct = cm[cm$s == "Hillbrow" & cm$m == "10", ],
+       pre_all = sapply(sl, function(s) pre(dd[dd$Site == s, ])),
+       pre_q   = sapply(sl, function(s) pre(dd[dd$Site == s & dd$in_kap, ])))
+})
+stopifnot(qmon$lo$s == "Melusi", qmon$lo$m == "05", qmon$hi$s == "Melusi", qmon$hi$m == "06",
+          qmon$lo$q == flow$may_q, qmon$lo$hh == flow$may_hh, qmon$hi$q == flow$jun_q)
+
 qpd <- local({
   tw  <- table(k$dw[k$Site == "Atteridgeville"])
   all_dw <- table(k$dw)
@@ -414,6 +435,7 @@ item_site <- local({
   list(n_sig = sum(ps < 0.05), n_001 = sum(ps < 0.001),
        n_sig_cl = sum(ps_cl < 0.05), n_001_cl = sum(ps_cl < 0.001),
        pmin_cl = sprintf("%.3f", min(ps_cl)),
+       worst_cl = unname(lab[names(which.min(ps_cl))]),
        worst = unname(lab[names(which.min(ps))]),
        pmin_txt = format.pval(min(ps), digits = 1, eps = 1e-4),
        obs_sp = sprintf("%.0f", obs_sp), rep_sp = sprintf("%.1f", rep_sp),
@@ -436,6 +458,12 @@ san_none <- sapply(sl, function(s) sum(k$san_none[k$Site == s]))
 stopifnot(identical(as.integer(san_n + san_missing), as.integer(table(k$Site))))
 hw_n <- sapply(sl, function(s) sum(!is.na(k$hw_nearby[k$Site == s])))
 hw_missing <- sapply(sl, function(s) sum(is.na(k$hw_nearby[k$Site == s])))
+kit_missing <- sapply(sl, function(s) sum(is.na(k$excl_kitchen[k$Site == s])))
+toi_missing <- sapply(sl, function(s) sum(is.na(k$excl_toilet[k$Site == s])))
+stopifnot(identical(as.integer(kit_missing), c(1L, 0L, 0L)), identical(as.integer(toi_missing), c(0L, 1L, 0L)))
+n_drop_noobs <- sum(is.na(k$mask_observed)); n_drop_noend <- sum(!is.na(k$mask_observed) & is.na(k$p_mask_yes))
+stopifnot(n_drop_noobs == 2L, n_drop_noend == 1L, n_kap - n_both == 3L,
+          all(k$Site[is.na(k$mask_observed) | is.na(k$p_mask_yes)] == "Atteridgeville"))
 
 wt <- read.csv("analysis_weighted_frozen_2026-09-04.csv", stringsAsFactors = FALSE)
 wt <- aggregate(w2 ~ DwellingID, wt, mean)
@@ -463,7 +491,7 @@ chk <- function(label, got, want) {
     stop(sprintf("ABSTRACT IS STALE: %s is now %s, abstract says %s", label, got, want))
 }
 chk("piped water, Melusi",        bys("piped_in_dwelling")[1], "2.3")
-chk("piped water, Hillbrow",      bys("piped_in_dwelling")[3], "92.8")
+chk("piped water, Hillbrow",      bys("piped_in_dwelling")[3], "92.7")
 chk("pit latrine, any mention, Melusi", bys("san_pit")[1],         "88.0")
 chk("pit latrine, any mention, all",    paste(bys("san_pit"), collapse = ","), "88.0,13.5,0.2")
 chk("flush to a public sewer, any mention", paste(bys("san_flush"), collapse = ","), "0.7,97.0,97.3")
@@ -473,36 +501,36 @@ chk("handwashing endorsed, rounded",
     paste(sprintf("%.0f", as.numeric(bys("p_wash_yes"))), collapse=","), "98,98,98")
 chk("observed mask, Melusi",      pc(b$mask_observed[b$Site == "Melusi"]),         "76.2")
 chk("observed mask, Atteridge",   pc(b$mask_observed[b$Site == "Atteridgeville"]), "89.3")
-chk("observed mask, Hillbrow",    pc(b$mask_observed[b$Site == "Hillbrow"]),       "67.4")
-chk("observed item cluster permutation p", sprintf("%.3f", obs_perm$p), "0.039")
+chk("observed mask, Hillbrow",    pc(b$mask_observed[b$Site == "Hillbrow"]),       "67.2")
+chk("observed item cluster permutation p", sprintf("%.3f", obs_perm$p), "0.037")
 chk("observed mask, all, Melusi",     obs_all[[1]], "89.1")
 chk("observed mask, all, Atteridge",  obs_all[[2]], "90.6")
-chk("observed mask, all, Hillbrow",   obs_all[[3]], "67.8")
-chk("individuals observed",       n_obs, "3796")
-chk("observed with a setting",    sum(n_obs_all), "3791")
+chk("observed mask, all, Hillbrow",   obs_all[[3]], "67.7")
+chk("individuals observed",       n_obs, "3791")
+chk("observed with a setting",    sum(n_obs_all), "3786")
 chk("gap, Atteridgeville",        gap[2], "9.1")
 chk("endorsed item by month, informal, lowest",  sprintf("%.0f", timing$mel_rep_mon[1]), "98")
 chk("endorsed item by month, informal, highest", sprintf("%.0f", timing$mel_rep_mon[2]), "100")
 chk("observed spread between settings",   item_site$obs_sp, "22")
 chk("widest endorsed spread, rounded",    sprintf("%.0f", item_spread$max), "5")
-chk("gap, Hillbrow",              gap[3], "30.0")
+chk("gap, Hillbrow",              gap[3], "30.1")
 chk("largest reported difference", sprintf("%.1f", self_max),   "1.7")
 chk("bound on reported difference", sprintf("%.1f", self_bound), "3.8")
-chk("discordance statistic",        sprintf("%.2f", ex$statistic), "11.48")
-chk("weight-linked respondents", n_wt, 810)
+chk("discordance statistic",        sprintf("%.2f", ex$statistic), "11.61")
+chk("weight-linked respondents", n_wt, 809)
 chk("weight-linked by setting",
     paste(sapply(sl, function(s) sum(bw$Site == s & !is.na(bw$w2))), collapse = ","),
-    "161,392,257")
+    "161,392,256")
 chk("weighting moves no gap by more than", sprintf("%.1f", wtinfo$max_move), "0.6")
-chk("observed-mask shift, linked subset", sprintf("%.1f", obs_shift), "8.2")
-chk("high-rise gap excess, clustered", sprintf("%.1f", clus_pair$AH$est), "20.8")
-chk("its lower limit",               sprintf("%.1f", clus_pair$AH$lo),  "4.7")
-chk("its upper limit",               sprintf("%.1f", clus_pair$AH$hi),  "37.0")
-chk("its p, t reference",            sprintf("%.3f", clus_pair$AH$p),   "0.013")
-chk("its permutation p",             sprintf("%.3f", perm_AH$p),        "0.021")
-chk("month-adjusted high-rise excess", sprintf("%.1f", timing$AH_mon$est), "14.5")
-chk("its lower limit, month-adjusted", sprintf("%.1f", timing$AH_mon$lo), "-5.5")
-chk("its upper limit, month-adjusted", sprintf("%.1f", timing$AH_mon$hi), "34.5")
+chk("observed-mask shift, linked subset", sprintf("%.1f", obs_shift), "8.3")
+chk("high-rise gap excess, clustered", sprintf("%.1f", clus_pair$AH$est), "21.0")
+chk("its lower limit",               sprintf("%.1f", clus_pair$AH$lo),  "4.9")
+chk("its upper limit",               sprintf("%.1f", clus_pair$AH$hi),  "37.1")
+chk("its p, t reference",            sprintf("%.3f", clus_pair$AH$p),   "0.012")
+chk("its permutation p",             sprintf("%.3f", perm_AH$p),        "0.020")
+chk("month-adjusted high-rise excess", sprintf("%.1f", timing$AH_mon$est), "14.6")
+chk("its lower limit, month-adjusted", sprintf("%.1f", timing$AH_mon$lo), "-5.3")
+chk("its upper limit, month-adjusted", sprintf("%.1f", timing$AH_mon$hi), "34.6")
 stopifnot(p_obs < 1e-10, ex$p.value <= 1 / (Bex + 1),
           timing$july == 0, timing$oct_other == 0, timing$oct_hil > 0)
 
@@ -522,10 +550,12 @@ tab <- data.frame(
              pc(k$excl_toilet[k$Site == "Hillbrow"] == "Yes"), bys("hw_nearby")[3]),
   check.names = FALSE)
 knitr::kable(tab, booktabs = TRUE, caption = sprintf(
-  "Household infrastructure by setting, per cent of questionnaire respondents (n = %d, %d and %d); the two sanitation rows are of the %d, %d and %d respondents answering the toilet question (%d, %d and %d missing; %d, %d and %d answered None), which allowed more than one facility, a facility counting wherever it was named; the last row is of the %d, %d and %d answering the question on a nearby place for handwashing (%d, %d and %d missing).",
+  "Household infrastructure by setting, per cent of questionnaire respondents (n = %d, %d and %d); the two sanitation rows are of the %d, %d and %d respondents answering the toilet question (%d, %d and %d missing; %d, %d and %d answered None), which allowed more than one facility, a facility counting wherever it was named; the two exclusive-use rows are of those answering each (%d, %d and %d missing for the kitchen, %d, %d and %d for the toilet); the last row is of the %d, %d and %d answering the question on a nearby place for handwashing (%d, %d and %d missing).",
   sum(k$Site == "Melusi"), sum(k$Site == "Atteridgeville"), sum(k$Site == "Hillbrow"),
   san_n[[1]], san_n[[2]], san_n[[3]], san_missing[[1]], san_missing[[2]], san_missing[[3]],
-  san_none[[1]], san_none[[2]], san_none[[3]], hw_n[[1]], hw_n[[2]], hw_n[[3]],
+  san_none[[1]], san_none[[2]], san_none[[3]],
+  kit_missing[[1]], kit_missing[[2]], kit_missing[[3]], toi_missing[[1]], toi_missing[[2]], toi_missing[[3]],
+  hw_n[[1]], hw_n[[2]], hw_n[[3]],
   hw_missing[[1]], hw_missing[[2]], hw_missing[[3]]))
 
 its <- c(p_wash = "Washing hands with soap and water", p_mask = "Wearing a mask outside",
@@ -539,9 +569,10 @@ pt <- data.frame(Practice = unname(its),
   Hillbrow = sapply(names(its), function(v) bys(paste0(v, "_yes"))[3]),
   row.names = NULL, check.names = FALSE)
 knitr::kable(pt, booktabs = TRUE, caption = sprintf(
-  "Prevention measures endorsed as helping, per cent answering yes among the %d, %d and %d questionnaire respondents in each setting; each item's denominator is smaller by that item's missing count, and %d, %d and %d of these respondents also carry an observed mask item and form the analysis frame of Tables 3 and 4. Row labels are abbreviated; each item's fielded wording, read from the survey database's own column names, is given in Supplementary Table S1.",
+  "Prevention measures endorsed as helping, per cent answering yes among the %d, %d and %d questionnaire respondents in each setting; each item's denominator is smaller by that item's missing count, and %d, %d and %d of these respondents carry both the endorsed and the observed mask item and form the analysis frame of Tables 3 and 4 (of the other %s, all in Atteridgeville, %s carry no observation and %s no endorsed mask item). Row labels are abbreviated; each item's fielded wording, read from the survey database's own column names, is given in Supplementary Table S1.",
   sum(k$Site == "Melusi"), sum(k$Site == "Atteridgeville"), sum(k$Site == "Hillbrow"),
-  sum(b$Site == "Melusi"), sum(b$Site == "Atteridgeville"), sum(b$Site == "Hillbrow")))
+  sum(b$Site == "Melusi"), sum(b$Site == "Atteridgeville"), sum(b$Site == "Hillbrow"),
+  numw(n_kap - n_both), numw(n_drop_noobs), numw(n_drop_noend)))
 
 mt <- data.frame(Setting = levels(d$Site),
   `Endorsed` = sapply(levels(d$Site), function(s) pc(b$p_mask_yes[b$Site == s])),

@@ -2,6 +2,7 @@
 
 suppressMessages(library(openxlsx))
 d  <- read.xlsx("covid_odb.xlsx", 1, startRow = 4); nm <- names(d)
+adult_ok <- !(seq_len(nrow(d)) %in% readRDS("flow.rds")$minor_rows)
 site <- d[[grep("^Site", nm)[1]]]; ss <- d[["Sample.Selection"]]
 W  <- grepl("^POS", toupper(trimws(as.character(d[["wantaiResult"]]))))
 Rr <- grepl("^POS", toupper(trimws(as.character(d[["rocheResult"]]))))
@@ -13,7 +14,7 @@ date_alt <- as.Date(as.character(d[["Visit.Date"]]), format = "%d/%m/%Y")
 date[is.na(date)] <- date_alt[is.na(date)]
 dw <- d[[grep("Dwelling.ID", nm)[1]]]; ea <- d[["EA.Code"]]
 k <- sero %in% c("Positive","Negative") & site %in% c("Atteridgeville","Melusi","Hillbrow") &
-     !is.na(ss) & !is.na(date) & ss %in% c("Sample","Oversample","Additional 100")
+     !is.na(ss) & !is.na(date) & ss %in% c("Sample","Oversample","Additional 100") & adult_ok
 D <- data.frame(site = factor(site[k], c("Melusi","Atteridgeville","Hillbrow")),
                 pos = as.integer(sero[k] == "Positive"),
                 ss  = factor(ss[k], c("Sample","Oversample","Additional 100")),
@@ -38,7 +39,8 @@ res$dw_str4    <- table(st4, Sd)
 res$dw_sample_per_stratum <- sort(unique(res$dw_str4[, "Sample"]))
 res$dw_hill_addl <- unname(res$dw_str4["Hillbrow", "Additional 100"])
 res$dw_over_hill <- unname(res$dw_str4["Hillbrow", "Oversample"])
-kr <- sero %in% c("Positive","Negative") & site %in% c("Atteridgeville","Melusi","Hillbrow") & !is.na(date)
+kr <- sero %in% c("Positive","Negative") & site %in% c("Atteridgeville","Melusi","Hillbrow") & !is.na(date) &
+      adult_ok
 str4r <- ifelse(site[kr] != "Atteridgeville", site[kr],
          ifelse(!is.na(tya[kr]) & tya[kr] == "Backyard", "Atteridgeville_BY", "Atteridgeville_F"))
 res$realised <- table(factor(str4r, c("Melusi","Atteridgeville_BY","Atteridgeville_F","Hillbrow")))
@@ -93,12 +95,13 @@ Rr <- ifelse(grepl("^POS", toupper(trimws(as.character(d[["rocheResult"]])))), 1
      ifelse(grepl("^NEG", toupper(trimws(as.character(d[["rocheResult"]])))), 0L, NA))
 Sv <- ifelse(sero=="Positive",1L, ifelse(sero=="Negative",0L,NA))
 sitef <- factor(site, c("Melusi","Atteridgeville","Hillbrow"))
-orH <- function(y) { k <- !is.na(y) & !is.na(sitef)
+orH <- function(y) { k <- !is.na(y) & !is.na(sitef) & adult_ok
   m <- glm(y[k] ~ sitef[k], binomial); ci <- suppressMessages(confint(m, parm="sitef[k]Hillbrow"))
   list(txt = sprintf("%.2f (95%% CI %.2f to %.2f)", exp(coef(m)["sitef[k]Hillbrow"]), exp(ci[1]), exp(ci[2])),
        or = exp(unname(coef(m)["sitef[k]Hillbrow"])), n = sum(k),
        n_hill = sum(k & sitef == "Hillbrow")) }
-an <- sero %in% c("Positive","Negative") & site %in% c("Melusi","Atteridgeville","Hillbrow") & !is.na(date)
+an <- sero %in% c("Positive","Negative") & site %in% c("Melusi","Atteridgeville","Hillbrow") & !is.na(date) &
+      adult_ok
 res$vac_pct <- sapply(c("Melusi","Atteridgeville","Hillbrow"), function(s)
   sprintf("%.1f", 100*mean(vac[an & site==s]=="Yes", na.rm=TRUE)))
 res$vac_n <- sapply(c("Melusi","Atteridgeville","Hillbrow"), function(s)
@@ -116,7 +119,7 @@ unv <- !is.na(vac) & vac=="No"
 res$or_unvroche <- orH(ifelse(unv, Rr, NA))
 kk <- unv & !is.na(ss) & ss=="Sample" & site %in% c("Melusi","Atteridgeville","Hillbrow")
 res$or_strict <- orH(ifelse(kk, Rr, NA))
-res$unv_hill_prev <- sprintf("%.1f", 100*mean(Rr[unv & site=="Hillbrow" & !is.na(Rr)]))
+res$unv_hill_prev <- sprintf("%.1f", 100*mean(Rr[unv & site=="Hillbrow" & !is.na(Rr) & adult_ok]))
 res$n_assay <- res$or_pub$n
 saveRDS(res, "design.rds")
 cat("vaccination", paste(res$vac_pct, collapse="/"), "| discordance", paste(res$disc, collapse="/"), "\n")
@@ -131,7 +134,7 @@ agev <- ifelse(!is.na(age_dob) & age_dob>0 & age_dob<110, age_dob,
         ifelse(!is.na(a1) & a1>0 & a1<110, a1,
         ifelse(!is.na(a2) & a2>0 & a2<110, a2, NA)))
 kq <- sero %in% c("Positive","Negative") & !is.na(site) & !is.na(ss) & ss=="Sample" &
-      site %in% c("Melusi","Atteridgeville") & !is.na(agev) & sex %in% c("Male","Female")
+      site %in% c("Melusi","Atteridgeville") & !is.na(agev) & sex %in% c("Male","Female") & adult_ok
 Q <- data.frame(site=factor(site[kq], c("Melusi","Atteridgeville")),
                 pos=as.integer(sero[kq]=="Positive"), age=agev[kq], sex=sex[kq], dw=dw[kq])
 res$age_mean <- round(tapply(Q$age, Q$site, mean), 1)

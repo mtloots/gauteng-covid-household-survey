@@ -1,7 +1,9 @@
 # Bayesian network of the reported and observed items
 
 suppressMessages(library(bnlearn))
-d <- readRDS("wash.rds"); k <- d[d$in_kap, ]
+d <- readRDS("wash.rds")
+d <- d[is.na(d$age_filled) | d$age_filled >= 18, ]
+k <- d[d$in_kap, ]
 yn <- function(x) factor(ifelse(is.na(x), NA, ifelse(x, "Yes", "No")), levels = c("No","Yes"))
 band <- function(x, br, lab) factor(cut(x, br, labels = lab, include.lowest = TRUE), levels = lab)
 

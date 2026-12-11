@@ -112,6 +112,8 @@ MP <- readRDS("mono_posterior.rds")
 fig_dates <- MP$dates; fig_mono <- MP$fit; fig_lo <- MP$lo; fig_hi <- MP$hi
 pp <- function(v) sprintf("%.1f (95%% CrI %.1f to %.1f)", v[1], v[2], v[3])
 MP_pflank <- sprintf("%.3f", floor(1000 * min(MP$p_win_gt_pre, MP$p_win_gt_pos)) / 1000)
+MP_flank_txt <- if (min(MP$p_win_gt_pre, MP$p_win_gt_pos) == 1) sprintf("in all %d posterior draws", MP$N) else
+  sprintf("with posterior probability at least %s", MP_pflank)
 obs_site <- aggregate(cbind(p = Positive) ~ Site + week, d, mean)
 obs_site$n <- aggregate(Positive ~ Site + week, d, length)$Positive
 obs_site$date <- min(d$VisitDate) + (obs_site$week - 1)*7
@@ -155,6 +157,9 @@ NRC <- local({
        att_last = sub("^0", "", format(NR$last_enrol[["Atteridgeville"]], "%d %B %Y")))
 })
 fl_gap <- FL$consent_blood - FL$determinate - FL$sample_err
+stopifnot(FL$determinate - FL$minors == n_tested, FL$no_dated == 0, nrow(B$V) == FL$frame)
+VAC <- list(phase2 = as.Date("2021-05-17"))
+VAC$tsh_pre <- round(100 * mean(d$VisitDate[d$Site != "Hillbrow"] < VAC$phase2))
 DS <- readRDS("design.rds")
 ds_pct <- function(g, st="Sample") sprintf("%.1f", DS$prev_samp[g])
 
@@ -259,3 +264,39 @@ stopifnot(isTRUE(WS$all_above_one))
 nz <- function(x) rapply(x, function(s) gsub("(^|[^0-9])0([1-9] [A-Z][a-z]+)", "\\1\\2", s),
                          classes = "character", how = "replace")
 DS <- nz(DS); CP <- nz(CP); PROTO <- nz(PROTO)
+
+stopifnot(as.numeric(DD$time_to_site) > as.numeric(DD$site_to_time),
+          DS$or_roche$or > 5, DS$or_unvroche$or > 5,
+          abs(log(as.numeric(sub(" .*", "", comp_adj)) / as.numeric(sub(" .*", "", comp_crude)))) < log(1.25))
+
+clus_or <- function(y, x, cl) {
+  m <- glm(y ~ x, binomial); X <- model.matrix(m); r <- y - fitted(m); w <- fitted(m) * (1 - fitted(m))
+  br <- solve(t(X) %*% (X * w)); sc <- rowsum(X * r, cl); V <- br %*% (t(sc) %*% sc) %*% br
+  b <- unname(coef(m)[2]); se <- sqrt(V[2, 2])
+  list(or = exp(b), lo = exp(b - 1.96 * se), hi = exp(b + 1.96 * se),
+       txt = sprintf("%.2f to %.2f", exp(b - 1.96 * se), exp(b + 1.96 * se))) }
+CLW <- lapply(setNames(levels(d$Site), levels(d$Site)), function(s) { a <- d[d$Site == s, ]
+  clus_or(a$Positive, as.integer(a$Period == "JulOct"), a$DwellingID) })
+stopifnot(all(sapply(CLW, function(z) z$lo > 1)))
+FMc <- local({ a <- subset(d, Site == "Atteridgeville" & Period == "MarJun" & DwellingType %in% c("Formal", "Backyard"))
+  clus_or(a$Positive, as.integer(a$DwellingType == "Formal"), a$DwellingID) })
+stopifnot(FMc$lo < 1, FMc$hi > 1, FMc$hi < 2)
+fl_noblood <- FL$enumerated - FL$consent_blood
+stopifnot(fl_noblood + fl_gap == FL$no_lab)
+AW <- read.csv("analysis_weighted.csv", stringsAsFactors = FALSE)
+AW <- AW[!is.na(AW$w1), ]
+inf_in_F <- sum(AW$site4 == "Atteridgeville_F" & AW$DwellingType == "Informal")
+stopifnot(inf_in_F == sum(d$Site == "Atteridgeville" & d$DwellingType == "Informal"),
+          sum(AW$site4 == "Atteridgeville_BY" & AW$DwellingType != "Backyard") == 0)
+hill_flats_an <- sum(d$Site == "Hillbrow" & d$DwellingType == "Flats")
+stopifnot(hill_flats_an + DS$rec_hill_nonflat == sum(d$Site == "Hillbrow"),
+          DS$rec_alt_n[["Hillbrow"]] - hill_flats_an == FL$minors)
+PRI <- local({ h <- S$m3$all.hyper$random[[1]]$hyper$theta; cf <- S$m3$.args$control.fixed
+  list(U = h$param[1], alpha = h$param[2], prior = h$prior, prec = cf$prec, prec_int = cf$prec.intercept) })
+stopifnot(PRI$prior == "pc.prec", identical(S$m3$all.hyper$random[[2]]$hyper$theta$param, S$m3$all.hyper$random[[1]]$hyper$theta$param))
+n_pairs <- length(sh)
+M4C <- local({ r <- S$m4$summary.random$week; k <- nrow(r) / 3
+  list(k = k, sums = sapply(1:3, function(j) sum(r$mean[((j - 1) * k + 1):(j * k)]))) })
+stopifnot(M4C$k == length(unique(d$week)), all(abs(M4C$sums) < 0.01))
+stopifnot(ALT$share_wk == min(ALT$share_alt_lo, ALT$share_wk), W$share_fn == ALT$share_alt_hi)
+stopifnot(all(sapply(B$V, is.factor)), identical(levels(B$V$Age), c("18-30", "31-45", "46-60", "60+")))

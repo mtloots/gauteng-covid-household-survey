@@ -35,6 +35,8 @@ ag   <- grep("^9\\(ii\\)", nm)
 a1   <- suppressWarnings(as.numeric(d[[ag[1]]])); a2 <- suppressWarnings(as.numeric(d[[ag[2]]]))
 age  <- ifelse(!is.na(a1) & a1 > 0, a1, ifelse(!is.na(a2) & a2 > 0, a2, NA_real_))
 
+minor <- !is.na(age) & age < 18
+
 determinate <- !is.na(sero) & site %in% SITES
 enumerated  <- !is.na(date) | !is.na(wa) | !is.na(ro)
 cadult <- blank(tv(d[[grep("Consent.obtained.from.Adult", nm)[1]]]))
@@ -54,8 +56,10 @@ FLOW$consent_blood <- sum(enumerated & (site %in% SITES | !is.na(sero)) & cblood
 S <- data.frame(
   Site = site, VisitDate = date, Positive = sero, DwellingID = dwid,
   DwellingType = dwty, Sex = sex, Age = age, Region = reg, Stream = strm,
-  stringsAsFactors = FALSE)[determinate, ]
+  stringsAsFactors = FALSE)[determinate & !minor, ]
 FLOW$no_dated <- sum(is.na(S$VisitDate))
+FLOW$minors     <- sum(determinate & !is.na(date) & minor)
+FLOW$minor_rows <- which(minor)
 S <- S[!is.na(S$VisitDate), ]
 S <- S[order(S$DwellingID, S$VisitDate), ]
 rownames(S) <- NULL
@@ -81,7 +85,7 @@ qcol <- c(FaceMask = 107, Rooms = 141, OwnKitchen = 143, OwnToilet = 144, Electr
 N <- data.frame(Site = site, Serostatus = ifelse(sero == 1L, "Positive", "Negative"),
                 Sex = sex, Age = age, VisitDate = date, stringsAsFactors = FALSE)
 for (v in names(qcol)) N[[v]] <- tv(d[[qcol[[v]]]])
-N <- N[determinate & !is.na(date), ]
+N <- N[determinate & !is.na(date) & !minor, ]
 N$Age   <- cut(N$Age, c(0, 30, 45, 60, 120), labels = c("18-30", "31-45", "46-60", "60+"))
 N$Rooms <- cut(suppressWarnings(as.numeric(N$Rooms)), c(0, 1, 2, 3, Inf),
                labels = c("1", "2", "3", "4+"))
@@ -121,7 +125,8 @@ cat(sprintf("  draws flagged as sample errors in the laboratory field       : %d
 cat(sprintf("  enumerated with no laboratory record                         : %d\n",
             FLOW$enumerated - FLOW$determinate - FLOW$sample_err))
 cat(sprintf("  determinate but with no visit date                           : %d\n", FLOW$no_dated))
-cat(sprintf("  ANALYTIC SAMPLE (determinate result and a visit date)        : %d\n", nrow(S)))
+cat(sprintf("  determinate and dated, recorded age under 18 (excluded)      : %d\n", FLOW$minors))
+cat(sprintf("  ANALYTIC SAMPLE (determinate result and a visit date, 18+)   : %d\n", nrow(S)))
 cat(sprintf("  design-based frame (a dwelling weight)                       : %d in %d dwellings\n",
             nrow(A), length(unique(A$DwellingID))))
 cat(sprintf("  complete-case network frame                                  : %d\n", nrow(N)))
@@ -136,3 +141,4 @@ print(table(sdw$stratum, sdw$st))
 cat("\nserology realised per stratum (the protocol's target was 750 each):\n")
 A$stratum <- A$site4
 print(table(A$site4))
+

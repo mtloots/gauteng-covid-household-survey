@@ -3,6 +3,8 @@
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 options(tinytex.clean = FALSE)
 d <- readRDS("wash.rds")
+minor_i <- which(!is.na(d$age_filled) & d$age_filled < 18); n_minor <- length(minor_i); n_minor_k <- sum(d$in_kap[minor_i])
+if (n_minor) d <- d[-minor_i, ]
 d$dw <- trimws(as.character(d$DwellingID))
 k <- d[d$in_kap, ]
 b <- k[!is.na(k$mask_observed) & !is.na(k$p_mask_yes), ]
@@ -46,7 +48,7 @@ agex <- local({
        age_max = max(ab$strength), age_arcs = sum(NW$keep$from == "Age" | NW$keep$to == "Age"),
        site_obs = NW$bs$strength[NW$bs$from == "Site" & NW$bs$to == "MaskObserved"]) })
 NW$npairs <- nrow(unique(t(apply(NW$keep[, c("from", "to")], 1, sort))))
-stopifnot(agex$n_cc == NW$n, agex$n_age == 1330, agex$age_arcs == 0, NW$npairs == 22, nrow(NW$keep) == 23)
+stopifnot(agex$n_cc == NW$n, agex$n_age == 1327, agex$age_arcs == 0, NW$npairs == 20, nrow(NW$keep) == 20)
 crse <- function(f, cl) {
   X <- model.matrix(f); e <- resid(f); G <- length(unique(cl))
   Xu <- rowsum(X * e, cl); B <- solve(crossprod(X))
@@ -143,6 +145,7 @@ obs_perm <- local({
 
 suppressMessages(library(openxlsx))
 od <- read.xlsx("covid_odb_frozen_2026-09-04.xlsx", 1, startRow = 4)
+if (n_minor) od <- od[-which(!is.na(od$Repeat.Instrument) & od$Repeat.Instrument == "Individual Survey")[minor_i], ]
 items <- local({
   nm  <- grep("^44[a-i]\\.", names(od), value = TRUE)
   lab <- gsub("\\.", " ", sub("^44[a-i]\\.\\.", "", nm))
@@ -185,8 +188,8 @@ inst <- local({
        obs_on_long  = mean(!is.na(mk[batt]) & mk[batt] != ""),
        obs_on_short = mean(!is.na(mk[ind & !batt]) & mk[ind & !batt] != "")) })
 stopifnot(inst$n_ind == nrow(d), inst$n_long == sum(d$in_kap), inst$n_mh == sum(d$in_kap),
-          inst$by_site[["Melusi"]] == 303L, inst$by_site[["Atteridgeville"]] == 628L,
-          inst$by_site[["Hillbrow"]] == 414L,
+          inst$by_site[["Melusi"]] == 302L, inst$by_site[["Atteridgeville"]] == 628L,
+          inst$by_site[["Hillbrow"]] == 412L,
           identical(as.vector(inst$by_site), as.vector(inst$mh_by_site)),
           inst$n_disagree == 2L, inst$n_short == nrow(d) - sum(d$in_kap),
           inst$n_long_only > 100L, inst$n_shared == 51L,
@@ -246,7 +249,8 @@ wrow <- do.call(rbind, lapply(sl, function(s) { zz <- z[z$Site == s, ]
              `Seen before July (%)` = sprintf("%.0f", 100 * mean(zz$VisitDate < as.Date("2021-07-01"), na.rm = TRUE)),
              check.names = FALSE) }))
 fit(knitr::kable(wrow, booktabs = TRUE, row.names = FALSE,
-  caption = "The design weights inside the linked subset: their range and interquartile range, the endorsement-minus-observation gap in points with and without them, and the share of linked respondents seen before July."))
+  caption = sprintf("The design weights inside the linked subset: their range and interquartile range, the endorsement-minus-observation gap in points with and without them, and the share of linked respondents seen before July. In Melusi the weights take %s distinct values, so the range and the interquartile range coincide.",
+    numw(length(unique(round(z$w2[z$Site == "Melusi"], 3)))))))
 
 knitr::kable(data.frame(
   Setting = sl,
@@ -286,6 +290,11 @@ fit(knitr::kable(ct[, 1:7], booktabs = TRUE, row.names = FALSE, caption =
 knitr::kable(ct[, c(1, 8:10)], booktabs = TRUE, row.names = FALSE, caption =
   "Standard error of the site mean discordance with and without the fieldworker clustering, and the design effect.")
 
+mfw <- local({ tb <- table(b$Observer, b$Site); ta <- table(d$Observer, d$Site)
+  m <- rownames(ta)[rowSums(ta > 0) > 1]; tm <- tb[m, , drop = FALSE]
+  list(n = length(m), max_second = max(apply(tm, 1, function(r) sort(r, decreasing = TRUE)[2])),
+       hil = sum(ta[m, "Hillbrow"])) })
+stopifnot(mfw$n == 3L, mfw$max_second == 1L, mfw$hil == 0L)
 mel <- b[b$Site == "Melusi" & !is.na(b$Region), ]
 a1 <- anova(lm(disc ~ factor(Region) + factor(Observer), mel)); a2 <- anova(lm(disc ~ factor(Observer) + factor(Region), mel))
 att <- b[b$Site == "Atteridgeville" & !is.na(b$Region), ]
@@ -345,7 +354,7 @@ ta <- data.frame(Adjustment = c("None", "Linear in date", "Month indicators"),
   `Informal minus township` = c(ci_txt(f0, s0, "SiteAMelusi", G), ci_txt(f1, s1, "SiteAMelusi", G), ci_txt(f2, s2, "SiteAMelusi", G)),
   check.names = FALSE)
 knitr::kable(ta, booktabs = TRUE, row.names = FALSE, caption =
-  sprintf("Between-setting differences in the gap, in percentage points with 95 per cent intervals from standard errors clustered on the fieldworker (t reference on %d clusters less one), before and after adjustment for calendar time. The three-setting fit is used here so that the time terms are shared, which is why the unadjusted row differs in its last decimal from the two-setting contrasts above.", G))
+  sprintf("Between-setting differences in the gap, in percentage points with 95 per cent intervals from standard errors clustered on the fieldworker (t reference on %d clusters less one), before and after adjustment for calendar time. The three-setting fit is used here so that the time terms are shared. Its unadjusted row has the same estimates as the two-setting contrasts above, and its limits differ from theirs slightly because the small-sample factor and the t reference are taken over all %d clusters, not over the clusters of the two settings compared.", G, G))
 
 jul1 <- as.numeric(as.Date("2021-07-01") - min(bb$VisitDate))
 bb$per <- ifelse(bb$days < jul1, "MarJun", "JulOct")
@@ -392,7 +401,11 @@ qm <- do.call(rbind, lapply(sl, function(s) { z <- dd[dd$Site %in% s, ]
                `Observed masking, all (%)` = sprintf("%.0f", 100 * mean(w$mask_observed, na.rm = TRUE)),
                check.names = FALSE) })) }))
 fit(knitr::kable(qm, booktabs = TRUE, row.names = FALSE, caption =
-  "Households visited and households receiving the questionnaire, with the individuals observed and observed mask wearing among all of them, by setting and month; dated rows only."))
+  sprintf("Households visited and households receiving the questionnaire, with the individuals observed and observed mask wearing among all of them, by setting and month; dated rows only. A household visited in two months is counted in each (%d households), so the column of households visited sums to %s, more than the %s distinct dated households (%s by setting).",
+    sum(tapply(dd$mon[dd$Site %in% sl & !is.na(dd$dw)], dd$dw[dd$Site %in% sl & !is.na(dd$dw)], function(x) length(unique(x))) > 1),
+    format(sum(qm[["Households visited"]]), big.mark = ","),
+    format(length(unique(dd$dw[dd$Site %in% sl & !is.na(dd$dw)])), big.mark = ","),
+    paste(sapply(sl, function(s) length(unique(dd$dw[dd$Site %in% s & !is.na(dd$dw)]))), collapse = ", "))))
 
 dm <- d[!is.na(d$VisitDate) & d$Site %in% "Melusi" & format(d$VisitDate, "%m") == "05", ]
 ao <- sapply(sl, function(s) c(n = sum(!is.na(d$mask_observed) & d$Site %in% s), obs = 100 * mean(d$mask_observed[d$Site %in% s], na.rm = TRUE),
